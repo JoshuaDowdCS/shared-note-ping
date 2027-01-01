@@ -4,7 +4,7 @@ Vault Chime was previously called Shared Note Ping. Its ID remains `shared-note-
 
 ## How a group works
 
-One shared folder represents one trusted group. Each member uses one distinct inbox topic. When Pat edits a note, the plugin sends a separate message to every inbox except Pat’s. If three people participate, that costs two messages per edit batch. Members do not need to follow one another’s topics. Anyone who subscribes to another member’s inbox may see alerts for their own edits.
+One shared folder represents one trusted group. Each member uses one distinct inbox topic. When Pat edits a note, the plugin sends a separate message to each eligible inbox except Pat’s. If three people participate, that costs two messages per edit batch. Members do not need to follow one another’s topics. Anyone who subscribes to another member’s inbox may see alerts for their own edits.
 
 - **First member** — Choose the folder relative to your local vault, such as `Projects`. Use your phone’s vault name and the folder path you use on that phone. Generate a topic, subscribe in ntfy and click **Join group**. Joining saves settings with sending off. Enable sending and save once ready.
 - **Next member** — Wait until the member note appears, then join with a different name and personal topic. Use the same ntfy server for everyone. Leave Token secret ID blank for the free service. The shared file contains no server or token settings.
@@ -34,7 +34,7 @@ Membership changes take effect when the note syncs to each sender. The plugin re
 - **Excluded notes and folders** takes local paths, one per line. Use `Projects/Drafts` to omit a subtree or `Projects/Private.md` to omit a file. Exclusions override watched folders. Keep paths up to date after moving files.
 - **One-way mode** sends to one destination topic and vault. Enter watched folders one per line, using `Shared/Projects => Projects` if paths differ. The most specific mapping wins.
 - **Pause** by turning off sending and pressing Save. Saving clears queued alerts. Disabling only the plugin leaves pending work available on re-enable.
-- **Show delivery status** in the command palette reports pending notes, retries and the latest request. No message history is collected. Server acceptance cannot confirm a phone received an alert. Check the exact subscription, permissions, connectivity and Focus mode. Try opening ntfy to refresh.
+- **Show delivery status** in the command palette reports pending notes, retries and the latest request. Server acceptance cannot confirm a phone received an alert. Check the exact subscription, permissions, connectivity and Focus mode. Try opening ntfy to refresh.
 - **Delivery timing** is per note, 3–300 seconds after the last edit. Continuous edits trigger after 120 seconds or the configured delay if longer. Suspending the editing app can delay sending until it resumes. Jobs expire after 24 hours. A detected rename or deletion cancels the queued note. Network errors, 408, 429 and server errors retry after 15 seconds, 1 minute, 5 minutes, 15 minutes and 1 hour. Successful inboxes are skipped on retries. Lost acknowledgements can cause duplicates. For 401/403 check permissions. For 429 check [service limits](https://docs.ntfy.sh/publish/#limitations) and increase the quiet time.
 
 ## Privacy and compatibility
@@ -64,3 +64,11 @@ Everyone with shared access can see and edit **Vault Chime Preferences.md**. It 
 In a group, use the note’s context menu or open the command palette with the note active. Choose **Mute this note for one hour**, **Mute this note until tomorrow** (midnight on this device), or **Unmute this note** to end early. This affects only your incoming edit alerts for that exact relative path. Moving the note changes its path.
 
 The shared preferences note records the path and UTC expiration, visible and editable by the group. Updated senders check at delivery time, including after restarts and on retries. They discard muted deliveries without a catch-up queue. A delayed attempt first checked after expiry can still arrive. Allow time for sync.
+
+## Delivery history and manual retry
+
+Open **Delivery history → History** in settings or run **Show delivery history**. This device keeps the latest 100 edit attempts for up to 24 hours, pruning expired entries while running and on startup. Each entry shows local time, a short recipient reference and the attempt outcome. **Accepted** means ntfy acknowledged the request. **Retrying** means an automatic retry was scheduled at that time. **Failed** means that attempt has no automatic retry left.
+
+**Retry failed** makes one attempt per outstanding failure while sending is enabled. It skips destinations already queued, rechecks the file, current settings, exclusions, membership, filters and mutes, and uses current privacy settings. A newer edit supersedes older failures for that note. Rejected or muted destinations do not accumulate a backlog. A lost server acknowledgement can still result in duplicate notifications.
+
+Only outstanding manual failures retain the local note path in history. Recipient references are derived from routing information. The log stores no raw inbox topics, message bodies, tokens or requests. Other trusted plugins may access device storage. **Clear** removes history and manual retry data. It leaves settings and the automatic queue intact.

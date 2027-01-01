@@ -324,3 +324,22 @@ test("mute ends at UTC expiry or next local midnight and can be cleared early", 
     ),
   );
 });
+
+import { cleanHistory, lifetime } from "../src/history";
+test("history drops expired, malformed and excess data and whitelists saved fields", () => {
+  const now = Date.now();
+  const ok = { time: now, recipient: "a".repeat(32), outcome: "accepted" };
+  assert.deepEqual(
+    cleanHistory(
+      [
+        { ...ok, path: "Note.md", body: "private", token: "hidden" },
+        null,
+        { ...ok, time: now - lifetime },
+        { ...ok, recipient: "inbox" },
+      ],
+      now,
+    ),
+    [ok],
+  );
+  assert.equal(cleanHistory(Array(120).fill(ok), now).length, 100);
+});

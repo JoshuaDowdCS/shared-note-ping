@@ -1,3 +1,5 @@
+import { HistoryPanel } from "./history-panel";
+import { cleanHistory, reference, type Entry, lifetime } from "./history";
 import { Filters } from "./filters";
 import {
   accepts,
@@ -49,6 +51,7 @@ import {
 
 export default class Ping extends Plugin {
   settings = { ...defaults };
+  history: Entry[] = [];
   jobs = new Map<string, Job>();
   timer?: number;
   busy = false;
@@ -56,7 +59,9 @@ export default class Ping extends Plugin {
   status = "No requests this session.";
   async onload() {
     try {
-      const stored = restore(this.app.loadLocalStorage(this.manifest.id));
+      const data = this.app.loadLocalStorage(this.manifest.id);
+      const stored = restore(data);
+      this.history = cleanHistory(data?.history);
       this.settings = stored.settings;
       if (this.settings.enabled) {
         for (const job of stored.jobs)
@@ -66,11 +71,18 @@ export default class Ping extends Plugin {
           )
             this.jobs.set(job.path, job);
       }
+      if (data?.history !== undefined) this.persist();
     } catch {
       this.settings.enabled = false;
       this.jobs.clear();
       new Notice("Vault Chime paused. Check settings.");
     }
+    this.registerInterval(window.setInterval(() => this.pruneHistory(), 60000));
+    this.addCommand({
+      id: "delivery-history",
+      name: "Show delivery history",
+      callback: () => new HistoryPanel(this).open(),
+    });
     const actions = [
       ["hour", "Mute this note for one hour"],
       ["tomorrow", "Mute this note until tomorrow"],
@@ -115,6 +127,7 @@ export default class Ping extends Plugin {
           return;
         const file = update.state.field(editorInfoField, false)?.file;
         if (!file || !target(this.settings, file.path)) return;
+        this.forget(file.path);
         this.jobs.set(
           file.path,
           schedule(
@@ -129,6 +142,10 @@ export default class Ping extends Plugin {
       }),
     );
     const cancel = (path: string) => {
+      if (!this.jobs.size && !this.history.some((e) => e.path)) return;
+      for (const entry of this.history)
+        if (entry.path === path || entry.path?.startsWith(path + "/"))
+          delete entry.path;
       for (const key of this.jobs.keys())
         if (key === path || key.startsWith(path + "/")) this.jobs.delete(key);
       this.persist();
@@ -136,12 +153,12 @@ export default class Ping extends Plugin {
     };
     this.registerEvent(
       this.app.vault.on("delete", (file) => {
-        if (this.jobs.size) cancel(file.path);
+        cancel(file.path);
       }),
     );
     this.registerEvent(
       this.app.vault.on("rename", (_, old) => {
-        if (this.jobs.size) cancel(old);
+        cancel(old);
       }),
     );
     this.app.workspace.onLayoutReady(() => {
@@ -173,10 +190,112 @@ export default class Ping extends Plugin {
     this.stopped = true;
     window.clearTimeout(this.timer);
   }
+  pruneHistory() {
+    if (this.history.some((e) => e.time <= Date.now() - lifetime))
+      this.persist();
+  }
+  forget(path: string, recipient?: string) {
+    for (const entry of this.history)
+      if (entry.path === path && (!recipient || entry.recipient === recipient))
+        delete entry.path;
+  }
+  recordAttempt(
+    path: string,
+    recipient: string,
+    code: number,
+    automatic: boolean,
+  ) {
+    this.forget(path, recipient);
+    const outcome =
+      code === 200 ? "accepted" : automatic ? "retrying" : "failed";
+    this.history.unshift({
+      time: Date.now(),
+      outcome,
+      recipient,
+      ...(outcome === "failed" ? { path } : {}),
+    });
+    this.persist();
+  }
+  async retryFailed() {
+    const s = this.settings;
+    if (this.busy) throw Error("Delivery in progress. Try again shortly.");
+    if (this.stopped || !s.enabled) return;
+    this.check(s);
+    this.busy = true;
+    try {
+      for (const entry of [...this.history]) {
+        const path = entry.path;
+        if (!path) continue;
+        const queued = this.jobs.get(path);
+        if (queued && !queued.remaining) continue;
+        const current = () =>
+          !this.stopped &&
+          this.settings === s &&
+          s.enabled &&
+          this.jobs.get(path) === queued &&
+          this.history.includes(entry) &&
+          entry.path === path &&
+          entry.time > Date.now() - lifetime;
+        if (!current()) continue;
+        const file = target(s, path);
+        if (
+          !file ||
+          !(this.app.vault.getAbstractFileByPath(path) instanceof TFile)
+        ) {
+          delete entry.path;
+          continue;
+        }
+        const candidates = await this.destinations(s, path);
+        let match;
+        for (const m of candidates)
+          if ((await reference(s, m)) === entry.recipient) {
+            match = m;
+            break;
+          }
+        if (!match) {
+          delete entry.path;
+          continue;
+        }
+        const m = match;
+        if (queued?.remaining?.includes(m.topic)) continue;
+        if (!current()) continue;
+        const fresh = (await this.destinations(s, path)).find(
+          (x) => x.topic === m.topic && x.name === m.name,
+        );
+        if (!current()) continue;
+        if (
+          !fresh ||
+          !(this.app.vault.getAbstractFileByPath(path) instanceof TFile) ||
+          !target(s, path)
+        ) {
+          delete entry.path;
+          continue;
+        }
+        const mapped = s.group
+          ? fresh.folder + file.slice(groupFolder(s).length)
+          : file;
+        const code = await this.send(
+          { ...s, topic: fresh.topic, vault: fresh.vault },
+          mapped,
+        );
+        if (current()) this.recordAttempt(path, entry.recipient, code, false);
+      }
+    } finally {
+      this.busy = false;
+      if (!this.stopped) {
+        this.persist();
+        this.arm();
+      }
+    }
+  }
   persist() {
     try {
+      this.history = this.history
+        .filter((e) => e.time > Date.now() - lifetime)
+        .slice(0, 100);
       this.app.saveLocalStorage(this.manifest.id, {
         settings: this.settings,
+        history: this.history,
         jobs: Array.from(this.jobs.values()),
       });
     } catch {
@@ -227,6 +346,7 @@ export default class Ping extends Plugin {
         job.remaining = pending.map((m) => m.topic);
         let failed = 0;
         for (const m of pending) {
+          const recipient = await reference(s, m);
           if (!current()) return;
           if (
             s.group &&
@@ -251,9 +371,10 @@ export default class Ping extends Plugin {
           );
           if (!current()) return;
           if (code !== 200) failed++;
-          if (code === 200 || !retry(job, code, Date.now()))
+          const automatic = code !== 200 && !!retry(job, code, Date.now());
+          if (!automatic)
             job.remaining = job.remaining.filter((topic) => topic !== m.topic);
-          this.persist();
+          this.recordAttempt(job.path, recipient, code, automatic);
         }
         if (!pending.length) this.status = "No other active members to notify.";
         if (failed && s.group)
@@ -616,6 +737,15 @@ class Options extends PluginSettingTab {
       (setting) => {
         setting.addButton((b) =>
           b.setButtonText("Edit filters").onClick(() => new Filters(p).open()),
+        );
+      },
+    );
+    row(
+      "Delivery history",
+      "Review local edit attempts or retry failed deliveries.",
+      (setting) => {
+        setting.addButton((b) =>
+          b.setButtonText("History").onClick(() => new HistoryPanel(p).open()),
         );
       },
     );

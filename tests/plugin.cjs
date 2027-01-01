@@ -18,11 +18,16 @@ class Plugin {
       EditorView.updateListener,
     )[0];
   }
+  registerInterval(timer) {
+    timer.unref();
+  }
   registerEvent() {}
   addSettingTab(tab) {
     this.tab = tab;
   }
+  commands = new Map();
   addCommand(command) {
+    this.commands.set(command.id, command);
     this.command = command;
   }
 }
@@ -38,7 +43,7 @@ const obsidian = {
   Notice: class {},
   TFolder: class {},
   Modal: class {
-    contentEl = { createEl() {} };
+    contentEl = { createEl() {}, empty() {} };
     setTitle() {}
     open() {
       return this.onOpen();
@@ -55,8 +60,17 @@ const obsidian = {
     }
     addButton(fn) {
       fn({
-        setButtonText: (label) => ({ onClick: (cb) => buttons.set(label, cb) }),
-        setDisabled() {},
+        setButtonText(label) {
+          this.label = label;
+          return this;
+        },
+        setDisabled() {
+          return this;
+        },
+        onClick(cb) {
+          buttons.set(this.label, cb);
+          return this;
+        },
       });
       return this;
     }
@@ -239,7 +253,7 @@ async function disposable(t) {
       if (!fs.existsSync(root + "/" + path)) return null;
       return Object.assign(
         path === "Shared" ? new obsidian.TFolder() : new TFile(),
-        { path },
+        { path, extension: "md" },
       );
     },
     read: async (f) => fs.readFileSync(root + "/" + f.path, "utf8"),
@@ -352,4 +366,185 @@ test("recipient mute persists across restart and drops only muted retries", asyn
   next.settings = me;
   assert.equal((await next.destinations(me, "Shared/My Note.md")).length, 2);
   assert.equal(next.jobs.size, 0);
+});
+
+test("manual retry isolates a terminal failure from accepted and queued peers", async (t) => {
+  const { p, queue, flush, other } = await disposable(t);
+  for (const name of ["Auto", "Done"])
+    await p.joinGroup({ ...other, member: name, topic: name });
+  const status = { Auto: 503, Done: 200, lee: 403 };
+  obsidian.requestUrl = async (req) => {
+    const body = JSON.parse(req.body);
+    calls.push(body);
+    return { status: status[body.topic], json: { event: "message" } };
+  };
+  queue();
+  await flush();
+  assert.deepEqual(
+    p.history.map((e) => e.outcome),
+    ["accepted", "retrying", "failed"],
+  );
+  assert.deepEqual(
+    p.history.filter((e) => e.path).map((e) => e.path),
+    ["Shared/My Note.md"],
+  );
+  assert.doesNotMatch(
+    JSON.stringify(stored.history),
+    /lee|Auto|Done|mine|private|token|body|headers/,
+  );
+  status.lee = 200;
+  await p.retryFailed();
+  await p.retryFailed();
+  assert.deepEqual(
+    calls.map((c) => c.topic),
+    ["lee", "Auto", "Done", "lee"],
+  );
+  assert.ok(p.history.every((e) => !e.path));
+  status.Auto = 200;
+  await flush();
+  await p.retryFailed();
+  assert.deepEqual(
+    calls.map((c) => c.topic),
+    ["lee", "Auto", "Done", "lee", "Auto"],
+  );
+  assert.equal(p.jobs.size, 0);
+});
+test("all group controls together across restart, unmute and successful retry", async (t) => {
+  const { p, queue, flush, other } = await disposable(t);
+  const me = p.settings;
+  p.settings = other;
+  await p.changePreference(other, (r) => (r.editors = ["Me"]));
+  await p.mute("Shared/My Note.md", "hour");
+  p.settings = me;
+  queue();
+  await flush();
+  assert.equal(calls.length, 0);
+  p.settings = other;
+  await p.mute("Shared/My Note.md", "unmute");
+  p.settings = me;
+  code = 403;
+  queue();
+  await flush();
+  assert.equal(calls[0].message, "Me updated this note");
+  p.onunload();
+  const next = await load();
+  t.after(() => next.onunload());
+  next.app.vault = p.app.vault;
+  assert.deepEqual(next.settings, me);
+  next.settings.generic = true;
+  code = 200;
+  await next.retryFailed();
+  await next.retryFailed();
+  assert.deepEqual(calls.slice(1), [
+    { topic: "lee", title: "Vault Chime", message: "Shared note updated" },
+  ]);
+  assert.ok(stored.history.every((e) => !e.path));
+});
+for (const change of [
+  "removed",
+  "excluded",
+  "deleted",
+  "muted",
+  "filtered",
+  "disabled",
+  "changed server",
+]) {
+  test("manual retry respects " + change, async (t) => {
+    const { p, queue, flush, other, root } = await disposable(t);
+    code = 403;
+    queue();
+    await flush();
+    assert.ok(p.history[0].path);
+    const me = p.settings;
+    if (change === "removed") {
+      const path = root + "/Shared/Vault Chime.md";
+      fs.writeFileSync(
+        path,
+        fs.readFileSync(path, "utf8").replace(/^- Lee .*$/m, ""),
+      );
+    }
+    if (change === "excluded") {
+      me.exclude = "Shared/My Note.md";
+    }
+    if (change === "deleted") fs.unlinkSync(root + "/Shared/My Note.md");
+    if (change === "disabled") me.enabled = false;
+    if (change === "changed server") me.server = "https://example.org";
+    p.settings = other;
+    if (change === "muted") await p.mute("Shared/My Note.md", "hour");
+    if (change === "filtered")
+      await p.changePreference(other, (r) => (r.folders = ["Elsewhere"]));
+    p.settings = me;
+    code = 200;
+    await p.retryFailed();
+    assert.equal(calls.length, 1);
+    if (change === "muted") {
+      p.settings = other;
+      await p.mute("Shared/My Note.md", "unmute");
+      p.settings = me;
+      await p.retryFailed();
+      assert.equal(calls.length, 1);
+    }
+  });
+}
+test("history panel clears local data without cancelling automatic retries", async (t) => {
+  const { p, queue, flush } = await disposable(t);
+  code = 503;
+  queue();
+  await flush();
+  p.commands.get("delivery-history").callback();
+  assert.equal(stored.history[0].outcome, "retrying");
+  buttons.get("Clear")();
+  assert.deepEqual(stored.history, []);
+  assert.equal(stored.jobs.length, 1);
+  code = 200;
+  await flush();
+  assert.equal(stored.history.length, 1);
+  stored.history[0].time -= 86400001;
+  p.onunload();
+  const next = await load();
+  t.after(() => next.onunload());
+  assert.deepEqual(stored.history, []);
+});
+test("mute commands and context menu work with sending off and sender exclusions", async (t) => {
+  const { p } = await disposable(t);
+  const file = p.app.vault.getAbstractFileByPath("Shared/My Note.md");
+  p.settings.enabled = false;
+  p.settings.exclude = "Shared";
+  p.app.workspace.getActiveFile = () => file;
+  const items = new Map();
+  events["file-menu"](
+    {
+      addItem: (fn) =>
+        fn({ setTitle: (name) => ({ onClick: (cb) => items.set(name, cb) }) }),
+    },
+    file,
+  );
+  assert.equal(items.size, 3);
+  for (const id of ["hour", "tomorrow", "unmute"])
+    assert.ok(p.commands.get("note-" + id).checkCallback(true));
+  await items.get("Mute this note until tomorrow")();
+  assert.equal(
+    (await p.preferences(p.settings))[0].mutes[0].path,
+    "My Note.md",
+  );
+  await items.get("Unmute this note")();
+  assert.deepEqual((await p.preferences(p.settings))[0].mutes, []);
+});
+test("group rechecks filters between recipients of the same edit", async (t) => {
+  const { p, queue, flush, other, root } = await disposable(t);
+  await p.joinGroup({ ...other, member: "Third", topic: "third" });
+  obsidian.requestUrl = async (req) => {
+    calls.push(JSON.parse(req.body));
+    fs.writeFileSync(
+      root + "/Shared/Vault Chime Preferences.md",
+      '# Vault Chime preferences\n\n```json\n[{"name":"Third","editors":["Lee"],"folders":[]}]\n```\n',
+    );
+    return { status: 200, json: { event: "message" } };
+  };
+  queue();
+  await flush();
+  assert.deepEqual(
+    calls.map((c) => c.topic),
+    ["lee"],
+  );
 });
