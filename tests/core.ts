@@ -233,3 +233,18 @@ test("reject untrusted instructions, duplicates, unknown identities and folder t
   assert.throws(() => join(note, { ...amy, topic: "other" }));
   assert.throws(() => validate({ ...amy, folders: "Shared\nOther" }));
 });
+
+import { removeMember } from "../src/group";
+test("group management removes only the confirmed identity and rechecks membership", () => {
+  const source = [amy, ben, cam].reduce(join, header);
+  const result = removeMember(source, amy, parseMembers(source)[1]);
+  assert.deepEqual(
+    peers(result, amy).map((m) => m.name),
+    ["Cam"],
+  );
+  assert.throws(() => removeMember(result, amy, parseMembers(source)[1]));
+  assert.throws(() => removeMember(result, ben, parseMembers(source)[0]));
+  assert.throws(() =>
+    peers(removeMember(result, amy, parseMembers(result)[0]), amy),
+  );
+});

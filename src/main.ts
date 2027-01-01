@@ -1,3 +1,4 @@
+import { Members } from "./members";
 import {
   groupFolder,
   rosterPath,
@@ -495,6 +496,20 @@ class Options extends PluginSettingTab {
             } finally {
               b.setDisabled(false);
             }
+          }),
+        );
+      },
+    );
+    row(
+      "Manage group",
+      "View the saved group, remove a member or leave.",
+      (setting) => {
+        setting.addButton((b) =>
+          b.setButtonText("Members").onClick(() => {
+            new Members(p, () => {
+              s.enabled = false;
+              enabledToggle?.setValue(false);
+            }).open();
           }),
         );
       },

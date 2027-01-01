@@ -99,3 +99,21 @@ export function peers(source: string, s: Config) {
     );
   return members.filter((m) => m.topic !== s.topic);
 }
+
+export function removeMember(source: string, s: Config, member: Member) {
+  peers(source, s);
+  if (
+    !parseMembers(source).some(
+      (m) => m.name === member.name && m.topic === member.topic,
+    )
+  )
+    throw Error("Membership changed. Reopen the group.");
+  return source
+    .split("\n")
+    .filter(
+      (line) =>
+        !line.trim().startsWith("- ") ||
+        parseRow(line.trim()).topic !== member.topic,
+    )
+    .join("\n");
+}

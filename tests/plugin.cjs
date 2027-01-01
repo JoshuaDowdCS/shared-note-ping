@@ -33,6 +33,7 @@ const obsidian = {
   TFile,
   editorInfoField,
   Notice: class {},
+  Modal: class {},
   PluginSettingTab: class {},
   requestUrl: async (request) => {
     calls.push(request);
