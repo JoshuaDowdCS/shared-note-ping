@@ -58,3 +58,9 @@ Enable **Include my name** to add your group name to outgoing note alerts. This 
 After joining, open **My group alerts → Edit filters**. List editor names and subfolders one per line. An empty list accepts everyone or every folder. Both filters must match when set. Names ignore case even when editors hide their names in notifications. Paths match case and include descendants. For example, enter `Plan` for `Projects/Plan` on Pat’s device and `Team/Projects/Plan` on Lee’s. This excludes `Plans` and notes directly at the shared root. Sender exclusions still win. Tests and one-way sends ignore these filters.
 
 Everyone with shared access can see and edit **Vault Chime Preferences.md**. It stores rules by member name separately from the four-field roster. Review old rules before reusing names. Update every sending device because older versions ignore preferences and may announce edits to this note. Updated senders ignore edits to both configuration notes. A missing preferences note means no filters. An unreadable or invalid one stops the edit batch. Changes apply after sync, including to pending retries.
+
+## Temporarily mute a note
+
+In a group, use the note’s context menu or open the command palette with the note active. Choose **Mute this note for one hour**, **Mute this note until tomorrow** (midnight on this device), or **Unmute this note** to end early. This affects only your incoming edit alerts for that exact relative path. Moving the note changes its path.
+
+The shared preferences note records the path and UTC expiration, visible and editable by the group. Updated senders check at delivery time, including after restarts and on retries. They discard muted deliveries without a catch-up queue. A delayed attempt first checked after expiry can still arrive. Allow time for sync.

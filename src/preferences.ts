@@ -3,6 +3,7 @@ export type Preference = {
   name: string;
   editors: string[];
   folders: string[];
+  mutes?: { path: string; until: string }[];
 };
 const prefix = "# Vault Chime preferences\n\n```json\n";
 const suffix = "\n```";
@@ -31,7 +32,11 @@ export function parsePreferences(source: string): Preference[] {
       !row.editors.every(validName) ||
       !Array.isArray(row.folders) ||
       !row.folders.every(validPath) ||
-      Object.keys(row).some((k) => !["name", "editors", "folders"].includes(k))
+      (row.mutes !== undefined &&
+        (!Array.isArray(row.mutes) || !row.mutes.every(validMute))) ||
+      Object.keys(row).some(
+        (k) => !["name", "editors", "folders", "mutes"].includes(k),
+      )
     )
       throw Error("Check member names and relative paths in preferences.");
     names.add(row.name.toLowerCase());
@@ -58,11 +63,39 @@ export function accepts(
   row: Preference | undefined,
   editor: string,
   path: string,
+  now = Date.now(),
 ) {
   if (!row) return true;
   return (
+    !row.mutes?.some((m) => m.path === path && Date.parse(m.until) > now) &&
     (!row.editors.length ||
       row.editors.some((e) => e.toLowerCase() === editor.toLowerCase())) &&
     (!row.folders.length || row.folders.some((f) => path.startsWith(f + "/")))
   );
+}
+
+function validMute(m: { path: string; until: string }) {
+  return (
+    validPath(m?.path) &&
+    /\.md$/i.test(m.path) &&
+    typeof m.until === "string" &&
+    Number.isFinite(Date.parse(m.until)) &&
+    new Date(m.until).toISOString() === m.until
+  );
+}
+export type Duration = "hour" | "tomorrow" | "unmute";
+export function setMute(
+  row: Preference,
+  path: string,
+  duration: Duration,
+  now = Date.now(),
+) {
+  row.mutes = (row.mutes ?? []).filter(
+    (m) => m.path !== path && Date.parse(m.until) > now,
+  );
+  if (duration === "unmute") return;
+  const until = new Date(now);
+  if (duration === "hour") until.setTime(now + 3600000);
+  else until.setHours(24, 0, 0, 0);
+  row.mutes.push({ path, until: until.toISOString() });
 }

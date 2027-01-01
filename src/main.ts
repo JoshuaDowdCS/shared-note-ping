@@ -1,6 +1,8 @@
 import { Filters } from "./filters";
 import {
   accepts,
+  setMute,
+  type Duration,
   findPreference,
   parsePreferences,
   preferenceName,
@@ -69,6 +71,32 @@ export default class Ping extends Plugin {
       this.jobs.clear();
       new Notice("Vault Chime paused. Check settings.");
     }
+    const actions = [
+      ["hour", "Mute this note for one hour"],
+      ["tomorrow", "Mute this note until tomorrow"],
+      ["unmute", "Unmute this note"],
+    ] as const;
+    for (const [duration, name] of actions) {
+      this.addCommand({
+        id: "note-" + duration,
+        name,
+        checkCallback: (checking) => {
+          const file = this.app.workspace.getActiveFile();
+          if (!this.canMute(file)) return false;
+          if (!checking) void this.mute(file.path, duration);
+          return true;
+        },
+      });
+    }
+    this.registerEvent(
+      this.app.workspace.on("file-menu", (menu, file) => {
+        if (!this.canMute(file)) return;
+        for (const [duration, name] of actions)
+          menu.addItem((item) =>
+            item.setTitle(name).onClick(() => this.mute(file.path, duration)),
+          );
+      }),
+    );
     this.addCommand({
       id: "show-delivery-status",
       name: "Show delivery status",
@@ -119,6 +147,27 @@ export default class Ping extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       if (!this.stopped) this.arm();
     });
+  }
+  canMute(file: unknown): file is TFile {
+    const s = this.settings;
+    if (!s.group || !(file instanceof TFile)) return false;
+    try {
+      return !!target({ ...s, exclude: "" }, file.path);
+    } catch {
+      return false;
+    }
+  }
+  async mute(path: string, duration: Duration) {
+    const s = this.settings;
+    try {
+      const relative = path.slice(groupFolder(s).length + 1);
+      await this.changePreference(s, (row) => setMute(row, relative, duration));
+      new Notice(
+        duration === "unmute" ? "Note unmuted." : "Note muted for your inbox.",
+      );
+    } catch (e) {
+      new Notice(String(e));
+    }
   }
   onunload() {
     this.stopped = true;

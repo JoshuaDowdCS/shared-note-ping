@@ -304,3 +304,23 @@ test("relative recipient filters default open and match complete folder segments
     undefined,
   );
 });
+import { setMute, type Preference } from "../src/preferences";
+test("mute ends at UTC expiry or next local midnight and can be cleared early", () => {
+  const r: Preference = { name: "Me", editors: [], folders: [] };
+  const now = new Date(2026, 5, 1, 16).getTime();
+  setMute(r, "A.md", "hour", now);
+  assert.ok(!accepts(r, "Lee", "A.md", now + 3599999));
+  assert.ok(accepts(r, "Lee", "A.md", now + 3600000));
+  assert.ok(accepts(r, "Lee", "Sub/A.md", now));
+  setMute(r, "A.md", "tomorrow", now);
+  assert.equal(r.mutes?.[0].until, new Date(2026, 5, 2).toISOString());
+  setMute(r, "A.md", "unmute", now);
+  assert.ok(accepts(r, "Lee", "A.md", now));
+  assert.throws(() =>
+    updatePreference(
+      undefined,
+      "Me",
+      (row) => (row.mutes = [{ path: "A.md", until: "bad" }]),
+    ),
+  );
+});

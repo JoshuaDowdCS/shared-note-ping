@@ -83,7 +83,10 @@ async function load() {
       getAbstractFileByPath: (path) =>
         path.endsWith("Preferences.md") ? null : new TFile(),
     },
-    workspace: { onLayoutReady: (f) => f() },
+    workspace: {
+      on: (name, fn) => (events[name] = fn),
+      onLayoutReady: (f) => f(),
+    },
     loadLocalStorage: () => stored,
     saveLocalStorage: (_, data) => (stored = structuredClone(data)),
   };
@@ -321,4 +324,32 @@ test("changed filters suppress retries and malformed preferences stop delivery",
   queue();
   await flush();
   assert.equal(calls.length, 1);
+});
+test("recipient mute persists across restart and drops only muted retries", async (t) => {
+  const { p, queue, flush, other } = await disposable(t);
+  await p.joinGroup({ ...other, member: "Third", topic: "third" });
+  code = 503;
+  queue();
+  await flush();
+  const me = p.settings;
+  p.settings = other;
+  await p.mute("Shared/My Note.md", "hour");
+  p.settings = me;
+  p.onunload();
+  const next = await load();
+  t.after(() => next.onunload());
+  next.app.vault = p.app.vault;
+  code = 200;
+  [...next.jobs.values()][0].due = 0;
+  await next.flush();
+  assert.deepEqual(
+    calls.map((c) => c.topic),
+    ["lee", "third", "third"],
+  );
+  assert.equal(next.jobs.size, 0);
+  next.settings = other;
+  await next.mute("Shared/My Note.md", "unmute");
+  next.settings = me;
+  assert.equal((await next.destinations(me, "Shared/My Note.md")).length, 2);
+  assert.equal(next.jobs.size, 0);
 });
