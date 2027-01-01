@@ -52,3 +52,9 @@ After joining, open **Manage group → Members** to review the synced list. Choo
 ## Editor identification
 
 Enable **Include my name** to add your group name to outgoing note alerts. This sends the name to ntfy and may show it on lock screens. It defaults off. Generic alerts, one-way sends and tests omit it. Names are self-selected.
+
+## My group alerts
+
+After joining, open **My group alerts → Edit filters**. List editor names and subfolders one per line. An empty list accepts everyone or every folder. Both filters must match when set. Names ignore case even when editors hide their names in notifications. Paths match case and include descendants. For example, enter `Plan` for `Projects/Plan` on Pat’s device and `Team/Projects/Plan` on Lee’s. This excludes `Plans` and notes directly at the shared root. Sender exclusions still win. Tests and one-way sends ignore these filters.
+
+Everyone with shared access can see and edit **Vault Chime Preferences.md**. It stores rules by member name separately from the four-field roster. Review old rules before reusing names. Update every sending device because older versions ignore preferences and may announce edits to this note. Updated senders ignore edits to both configuration notes. A missing preferences note means no filters. An unreadable or invalid one stops the edit batch. Changes apply after sync, including to pending retries.

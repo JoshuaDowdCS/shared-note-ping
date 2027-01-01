@@ -1,3 +1,12 @@
+import { Filters } from "./filters";
+import {
+  accepts,
+  findPreference,
+  parsePreferences,
+  preferenceName,
+  updatePreference,
+  type Preference,
+} from "./preferences";
 import { Members } from "./members";
 import {
   groupFolder,
@@ -161,7 +170,7 @@ export default class Ping extends Plugin {
         this.settings === s &&
         s.enabled;
       try {
-        const recipients = await this.destinations(s);
+        const recipients = await this.destinations(s, job.path);
         if (!current()) return;
         const pending = recipients.filter(
           (m) => !job.remaining || job.remaining.includes(m.topic),
@@ -172,7 +181,7 @@ export default class Ping extends Plugin {
           if (!current()) return;
           if (
             s.group &&
-            !(await this.destinations(s)).some(
+            !(await this.destinations(s, job.path)).some(
               (x) =>
                 x.topic === m.topic &&
                 x.name === m.name &&
@@ -214,7 +223,8 @@ export default class Ping extends Plugin {
       } catch {
         if (!current()) return;
         this.jobs.delete(job.path);
-        this.status = "Delivery skipped. Check the group note, name and inbox.";
+        this.status =
+          "Delivery skipped. Check the group and preferences notes, name and inbox.";
         new Notice(this.status);
       }
     } finally {
@@ -225,13 +235,39 @@ export default class Ping extends Plugin {
       }
     }
   }
-  async destinations(s: Config) {
+  async preferences(s: Config) {
+    const file = this.app.vault.getAbstractFileByPath(
+      groupFolder(s) + "/" + preferenceName,
+    );
+    if (!file) return [];
+    if (!(file instanceof TFile)) throw Error("Expected a preferences note.");
+    return parsePreferences(await this.app.vault.read(file));
+  }
+  async changePreference(s: Config, change: (row: Preference) => void) {
+    if (!s.group) throw Error("Join a group first.");
+    await this.destinations(s);
+    if (this.settings !== s || this.stopped)
+      throw Error("Reopen group settings.");
+    const path = groupFolder(s) + "/" + preferenceName;
+    const file = this.app.vault.getAbstractFileByPath(path);
+    const edit = (source?: string) =>
+      updatePreference(source, s.member, change);
+    if (file instanceof TFile) await this.app.vault.process(file, edit);
+    else await this.app.vault.create(path, edit());
+  }
+  async destinations(s: Config, path?: string) {
     if (!s.group)
       return [{ name: "", topic: s.topic, vault: s.vault, folder: "" }];
     const file = this.app.vault.getAbstractFileByPath(rosterPath(s));
     if (!(file instanceof TFile))
       throw Error("Group note missing. Wait for sync or join the group.");
-    return peers(await this.app.vault.read(file), s);
+    const others = peers(await this.app.vault.read(file), s);
+    if (!path) return others;
+    const rows = await this.preferences(s);
+    const relative = path.slice(groupFolder(s).length + 1);
+    return others.filter((m) =>
+      accepts(findPreference(rows, m.name), s.member, relative),
+    );
   }
   async joinGroup(s: Config) {
     if (!s.group) throw Error("Enable group mode first.");
@@ -522,6 +558,15 @@ class Options extends PluginSettingTab {
               enabledToggle?.setValue(false);
             }).open();
           }),
+        );
+      },
+    );
+    row(
+      "My group alerts",
+      "Choose which editors and subfolders can trigger alerts for you in the saved group.",
+      (setting) => {
+        setting.addButton((b) =>
+          b.setButtonText("Edit filters").onClick(() => new Filters(p).open()),
         );
       },
     );

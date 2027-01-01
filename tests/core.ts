@@ -270,3 +270,37 @@ test("author labels require explicit opt-in and stay out of generic and test ale
     assert.equal(payload(s, "Shared/Foo.md").message, "Shared note updated");
   assert.equal(payload(named).message, "Test notification");
 });
+
+import {
+  accepts,
+  parsePreferences,
+  updatePreference,
+} from "../src/preferences";
+test("relative recipient filters default open and match complete folder segments", () => {
+  assert.ok(accepts(undefined, "Pat", "A.md"));
+  const source = updatePreference(undefined, "Me", (r) => {
+    r.editors = ["Pat"];
+    r.folders = ["Work/Plan"];
+  });
+  const [row] = parsePreferences(source);
+  assert.ok(accepts(row, "pat", "Work/Plan/Sub/A.md"));
+  assert.ok(!accepts(row, "pat", "Work/Plans/A.md"));
+  assert.ok(!accepts(row, "Sam", "Work/Plan/A.md"));
+  for (const bad of ["../Home", "/Home", "A//B", "A/..", "A\\B", ""])
+    assert.throws(() =>
+      updatePreference(source, "Me", (r) => (r.folders = [bad])),
+    );
+  for (const bad of [
+    "",
+    source.replace('"Pat"', "42"),
+    source.replace('"editors"', '"other"'),
+  ])
+    assert.throws(() => parsePreferences(bad));
+  assert.equal(
+    target(
+      { ...defaults, folders: "Shared" },
+      "Shared/Vault Chime Preferences.md",
+    ),
+    undefined,
+  );
+});

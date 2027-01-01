@@ -92,7 +92,7 @@ function URLsafe(value: string) {
 }
 export function target(s: Config, path: string) {
   if (
-    path.split("/").pop()?.toLowerCase() === "vault chime.md" ||
+    /^vault chime(?: preferences)?\.md$/i.test(path.split("/").pop() ?? "") ||
     !/\.md$/i.test(path) ||
     path.split("/").some((p) => !p || p === ".." || p === ".")
   )

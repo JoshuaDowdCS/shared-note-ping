@@ -19,12 +19,15 @@ class Plugin {
     )[0];
   }
   registerEvent() {}
-  addSettingTab() {}
+  addSettingTab(tab) {
+    this.tab = tab;
+  }
   addCommand(command) {
     this.command = command;
   }
 }
 class TFile {}
+const buttons = new Map();
 const calls = [];
 let stored,
   code = 503;
@@ -33,7 +36,31 @@ const obsidian = {
   TFile,
   editorInfoField,
   Notice: class {},
-  Modal: class {},
+  TFolder: class {},
+  Modal: class {
+    contentEl = { createEl() {} };
+    setTitle() {}
+    open() {
+      return this.onOpen();
+    }
+    close() {}
+  },
+  Setting: class {
+    setName(name) {
+      this.name = name;
+      return this;
+    }
+    setDesc() {
+      return this;
+    }
+    addButton(fn) {
+      fn({
+        setButtonText: (label) => ({ onClick: (cb) => buttons.set(label, cb) }),
+        setDisabled() {},
+      });
+      return this;
+    }
+  },
   PluginSettingTab: class {},
   requestUrl: async (request) => {
     calls.push(request);
@@ -53,7 +80,8 @@ async function load() {
   p.app = {
     vault: {
       on: (name, fn) => (events[name] = fn),
-      getAbstractFileByPath: () => new TFile(),
+      getAbstractFileByPath: (path) =>
+        path.endsWith("Preferences.md") ? null : new TFile(),
     },
     workspace: { onLayoutReady: (f) => f() },
     loadLocalStorage: () => stored,
@@ -188,4 +216,109 @@ test("real queue routes locally mapped paths to peers, skips self and respects r
   await flush();
   assert.equal(calls.length, 4);
   p.onunload();
+});
+
+async function disposable(t) {
+  stored = null;
+  calls.length = 0;
+  const root = fs.mkdtempSync(
+    require("node:path").join(require("node:os").tmpdir(), "chime-"),
+  );
+  fs.mkdirSync(root + "/Shared");
+  fs.writeFileSync(root + "/Shared/My Note.md", "private");
+  const p = await load();
+  t.after(() => {
+    p.onunload();
+    fs.rmSync(root, { recursive: true });
+  });
+  Object.assign(p.app.vault, {
+    getAbstractFileByPath(path) {
+      if (!fs.existsSync(root + "/" + path)) return null;
+      return Object.assign(
+        path === "Shared" ? new obsidian.TFolder() : new TFile(),
+        { path },
+      );
+    },
+    read: async (f) => fs.readFileSync(root + "/" + f.path, "utf8"),
+    process: async (f, fn) =>
+      fs.writeFileSync(root + "/" + f.path, fn(await p.app.vault.read(f))),
+    create: async (path, text) =>
+      fs.writeFileSync(root + "/" + path, text, { flag: "wx" }),
+  });
+  Object.assign(p.settings, {
+    enabled: true,
+    group: true,
+    member: "Me",
+    topic: "mine",
+    folders: "Shared",
+    vault: "Local",
+    identify: true,
+  });
+  const other = { ...p.settings, member: "Lee", topic: "lee" };
+  await p.joinGroup(p.settings);
+  await p.joinGroup(other);
+  const queue = () =>
+    p.jobs.set("Shared/My Note.md", {
+      path: "Shared/My Note.md",
+      first: Date.now(),
+      due: 0,
+      tries: 0,
+    });
+  const flush = async () => {
+    [...p.jobs.values()][0].due = 0;
+    await p.flush();
+  };
+  obsidian.requestUrl = async (req) => {
+    calls.push(JSON.parse(req.body));
+    return { status: code, json: { event: "message" } };
+  };
+  return { p, queue, flush, root, other };
+}
+test("disposable vault joins, confirms removal and leaves with sending paused", async (t) => {
+  const { p, queue } = await disposable(t);
+  const open = () =>
+    p.tab
+      .getSettingDefinitions()
+      .find((x) => x.name === "Manage group")
+      .render(new obsidian.Setting());
+  const panel = async () => {
+    open();
+    await buttons.get("Members")();
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await panel();
+  const remove = buttons.get("Remove");
+  await remove();
+  assert.equal((await p.destinations(p.settings)).length, 1);
+  await remove();
+  assert.equal((await p.destinations(p.settings)).length, 0);
+  queue();
+  await panel();
+  const leave = buttons.get("Leave");
+  await leave();
+  assert.ok(p.settings.enabled);
+  await leave();
+  assert.equal(stored.settings.enabled, false);
+  assert.deepEqual(stored.jobs, []);
+  await assert.rejects(p.destinations(p.settings));
+});
+test("changed filters suppress retries and malformed preferences stop delivery", async (t) => {
+  const { p, queue, flush, root, other } = await disposable(t);
+  code = 503;
+  p.settings.generic = true;
+  queue();
+  await flush();
+  assert.deepEqual(calls, [
+    { topic: "lee", title: "Vault Chime", message: "Shared note updated" },
+  ]);
+  const me = p.settings;
+  p.settings = other;
+  await p.changePreference(other, (r) => (r.editors = ["Third"]));
+  p.settings = me;
+  await flush();
+  assert.equal(p.jobs.size, 0);
+  fs.writeFileSync(root + "/Shared/Vault Chime Preferences.md", "bad");
+  queue();
+  await flush();
+  assert.equal(calls.length, 1);
 });
