@@ -125,3 +125,28 @@ test("iPhone link encodes apostrophes and omits only the final Markdown extensio
     "obsidian://open?vault=Sam%27s%20Vault&file=Shared%2FWhat%27s%20New.v2",
   );
 });
+
+import { restore, isMessage, defaults as initial } from "../src/core";
+test("restoring settings rejects malformed opt-ins and drops invalid jobs", () => {
+  assert.equal(restore(null).settings.enabled, false);
+  assert.throws(() => restore({ settings: { ...initial, enabled: "yes" } }));
+  const j = schedule(undefined, "Shared/Note.md", 100, 20);
+  const jobs = [
+    null,
+    {},
+    j,
+    { ...j, path: 1 },
+    { ...j, tries: -1 },
+    { ...j, due: "now" },
+  ];
+  assert.deepEqual(
+    restore({ settings: { ...cfg, enabled: true }, jobs }).jobs,
+    [j],
+  );
+  assert.deepEqual(restore({ settings: initial, jobs }).jobs, []);
+});
+test("ntfy acknowledges a message only with the message event", () => {
+  for (const x of [undefined, null, {}, 42, { event: "open" }])
+    assert.equal(isMessage(x), false);
+  assert.equal(isMessage({ event: "message" }), true);
+});

@@ -11,6 +11,8 @@ import {
 } from "obsidian";
 import { EditorView } from "@codemirror/view";
 import {
+  restore,
+  isMessage,
   defaults,
   Config,
   Job,
@@ -31,12 +33,11 @@ export default class Ping extends Plugin {
   stopped = false;
   status = "No requests this session.";
   async onload() {
-    const stored = this.app.loadLocalStorage(this.manifest.id);
     try {
-      this.settings = { ...defaults, ...stored?.settings };
+      const stored = restore(this.app.loadLocalStorage(this.manifest.id));
+      this.settings = stored.settings;
       if (this.settings.enabled) {
-        validate(this.settings);
-        for (const job of stored?.jobs ?? [])
+        for (const job of stored.jobs)
           if (
             job.first > Date.now() - 86400000 &&
             target(this.settings, job.path)
@@ -184,7 +185,7 @@ export default class Ping extends Plugin {
         throw: false,
       });
       code = res.status;
-      if (code === 200 && res.json?.event !== "message") code = 502;
+      if (code === 200 && !isMessage(res.json)) code = 502;
     } catch {
       code = 0;
     }
@@ -201,116 +202,153 @@ class Options extends PluginSettingTab {
   constructor(private ping: Ping) {
     super(ping.app, ping);
   }
-  display() {
+  getSettingDefinitions() {
     const p = this.ping;
     const s = { ...p.settings };
-    const el = this.containerEl;
-    el.empty();
-    el.createEl("p", {
-      text: "Enable only on the editor’s device with their consent. ntfy receives the title, recipient vault and note path. Anyone with access to the topic can read them.",
-    });
-    new Setting(el).setName("Send local edits on this device").addToggle((t) =>
-      t.setValue(s.enabled).onChange((v) => {
-        s.enabled = v;
-      }),
-    );
-    let topicInput: HTMLInputElement;
-    const field = (
-      key: "server" | "topic" | "secret" | "vault",
+    const rows: {
+      name: string;
+      desc: string;
+      render: (setting: Setting) => void;
+    }[] = [];
+    const row = (
       name: string,
       desc: string,
-    ) =>
-      new Setting(el)
-        .setName(name)
-        .setDesc(desc)
-        .addText((t) => {
-          if (key === "topic") topicInput = t.inputEl;
+      render: (setting: Setting) => void,
+    ) => {
+      rows.push({ name, desc, render });
+    };
+    row(
+      "Send local edits on this device",
+      "Enable only with the editor’s consent. The ntfy server receives the title, recipient vault and note path. Anyone with access to the topic can read them.",
+      (setting) => {
+        setting.addToggle((t) =>
+          t.setValue(s.enabled).onChange((v) => {
+            s.enabled = v;
+          }),
+        );
+      },
+    );
+    const field = (
+      key: "server" | "secret" | "vault",
+      name: string,
+      desc: string,
+    ) => {
+      row(name, desc, (setting) => {
+        setting.addText((t) =>
           t.setValue(s[key]).onChange((v) => {
             s[key] = v.trim();
-          });
-        });
+          }),
+        );
+      });
+    };
     field("server", "ntfy server", "Use a trusted HTTPS origin.");
-    field("topic", "Topic", "Use a reserved topic or generate a random name.");
-    new Setting(el)
-      .setName("Generate topic")
-      .setDesc(
-        "Generate four lowercase words. Share privately and keep the hyphens. Anyone with the topic can read or send alerts.",
-      )
-      .addButton((b) =>
-        b.setButtonText("Generate").onClick(() => {
-          s.topic = generateTopic();
-          topicInput.value = s.topic;
-        }),
-      );
+    row(
+      "Topic",
+      "Enter a topic or generate four random words. Anyone who knows a public topic can read or send alerts. Testing cannot verify exclusive access.",
+      (setting) => {
+        let input: HTMLInputElement;
+        setting
+          .addText((t) => {
+            input = t.inputEl;
+            t.setValue(s.topic).onChange((v) => {
+              s.topic = v.trim();
+            });
+          })
+          .addButton((b) =>
+            b.setButtonText("Generate").onClick(() => {
+              s.topic = generateTopic();
+              input.value = s.topic;
+            }),
+          );
+      },
+    );
     field(
       "secret",
       "Token secret ID",
-      "Optional. Store a publish token in Obsidian’s Secret storage and enter its ID here.",
+      "Optional. Store a publish token in Obsidian’s secret storage and enter its ID here.",
     );
-    field("vault", "Recipient vault", "Exact vault name on the iPhone.");
-    new Setting(el)
-      .setName("Watched folders")
-      .setDesc(
-        "One per line, including subfolders. Use Local => Recipient for different paths.",
-      )
-      .addTextArea((t) => {
-        t.inputEl.rows = 4;
-        t.setValue(s.folders).onChange((v) => {
-          s.folders = v;
+    field(
+      "vault",
+      "Recipient vault",
+      "Exact vault name on the receiving device.",
+    );
+    row(
+      "Watched folders",
+      "One per line, including subfolders. Use Local => Recipient for different paths.",
+      (setting) => {
+        setting.addTextArea((t) => {
+          t.inputEl.rows = 4;
+          t.setValue(s.folders).onChange((v) => {
+            s.folders = v;
+          });
         });
-      });
-    new Setting(el)
-      .setName("Quiet time in seconds")
-      .setDesc("3–300 seconds per note.")
-      .addText((t) =>
+      },
+    );
+    row("Quiet time in seconds", "3–300 seconds per note.", (setting) => {
+      setting.addText((t) =>
         t.setValue(String(s.seconds)).onChange((v) => {
           s.seconds = Number(v);
         }),
       );
-    const status = el.createEl("p", {
-      text:
-        (p.settings.enabled ? "Sending enabled. " : "Sending off. ") +
-        p.jobs.size +
-        " pending. " +
-        p.status,
     });
-    new Setting(el)
-      .setName("Apply settings")
-      .setDesc(
-        "Saving clears pending alerts. Test sends one generic push using the fields above, even when sending is off.",
-      )
-      .addButton((b) =>
-        b.setButtonText("Test").onClick(async () => {
-          try {
-            p.check(s);
-          } catch (e) {
-            new Notice(String(e));
-            return;
-          }
-          b.setDisabled(true);
-          await p.send({ ...s });
-          b.setDisabled(false);
-          status.setText(p.status);
-          new Notice(p.status);
-        }),
-      )
-      .addButton((b) =>
-        b
-          .setButtonText("Save")
-          .setCta()
-          .onClick(() => {
+    row("Apply settings", "", (setting) => {
+      const status = () => {
+        setting.setDesc(
+          (p.settings.enabled ? "Sending enabled. " : "Sending off. ") +
+            p.jobs.size +
+            " pending. " +
+            p.status +
+            " Saving clears pending alerts. Test sends a vault link even when sending is off. Confirm receipt with the recipient.",
+        );
+      };
+      status();
+      setting
+        .addButton((b) =>
+          b.setButtonText("Test").onClick(async () => {
             try {
-              if (s.enabled) p.check(s);
+              p.check(s);
             } catch (e) {
               new Notice(String(e));
               return;
             }
-            p.settings = { ...s };
-            p.jobs.clear();
-            p.persist();
-            p.arm();
-            this.display();
+            b.setDisabled(true);
+            try {
+              await p.send({ ...s });
+              status();
+              new Notice(p.status);
+            } finally {
+              b.setDisabled(false);
+            }
           }),
+        )
+        .addButton((b) =>
+          b
+            .setButtonText("Save")
+            .setCta()
+            .onClick(() => {
+              try {
+                if (s.enabled) p.check(s);
+              } catch (e) {
+                new Notice(String(e));
+                return;
+              }
+              p.settings = { ...s };
+              p.jobs.clear();
+              p.persist();
+              p.arm();
+              status();
+            }),
+        );
+    });
+    return rows;
+  }
+  // Compatibility with hosts before 1.13, which only call display().
+  display() {
+    this.containerEl.empty();
+    for (const row of this.getSettingDefinitions()) {
+      row.render(
+        new Setting(this.containerEl).setName(row.name).setDesc(row.desc),
       );
+    }
   }
 }

@@ -1,18 +1,16 @@
-# Shared Note Ping 1.0.3
+# Shared Note Ping 1.0.4
 
 Get iPhone alerts for local Markdown edits on a consenting collaborator’s device. The recipient’s Mac can stay off. Only the editor needs the plugin. No server of your own, account, or payment is required for the basic setup.
 
 ## Installation
 
-If available in **Settings → Community plugins → Browse**, search for **Shared Note Ping**, install and enable it on the editing device, then skip step 2 below.
-
-For early access, use [BRAT](https://obsidian.md/plugins?id=obsidian42-brat) with repository `JoshuaDowdCS/shared-note-ping` or download [the release ZIP](https://github.com/JoshuaDowdCS/shared-note-ping/releases/latest/download/Shared-Note-Ping.zip) for manual installation.
+[Add Shared Note Ping to Obsidian](https://community.obsidian.md/plugins/shared-note-ping) or search for **Shared Note Ping** under **Settings → Community plugins → Browse** on the editing device. Install and enable it. Use Obsidian 1.11.4 or newer.
 
 ## Set up together
 
 1. **Recipient** — Install [ntfy for iPhone](https://apps.apple.com/us/app/ntfy/id1625396347), allow notifications, and confirm the shared notes open in Obsidian on that phone. Check the exact vault name and shared folder path there.
-2. **Editor** — Review what is shared below. With your agreement, unzip the install archive and put the entire `shared-note-ping` folder in the editing vault’s `.obsidian/plugins/` directory. On a Mac press Command–Shift–Period in Finder to show hidden folders. The result should be `.obsidian/plugins/shared-note-ping/main.js` with `manifest.json` alongside it. Use the vault’s custom config directory if applicable. For an iPhone use a computer with access to that device’s synced vault files to copy the folder, or sync community plugins via your existing configuration sync. Relay sharing a notes folder alone does not install plugins.
-3. Restart Obsidian (1.11.4 or newer). In Settings → Community plugins enable Shared Note Ping. Open its settings. Keep sending off initially. Leave the server at `https://ntfy.sh` and Token secret ID blank. Click **Generate** once. Share the four words privately. Use lowercase and keep the hyphens. Generating a new name does not change an existing subscription.
+2. **Editor** — Review the privacy section below before enabling notifications on each editing device. Open Shared Note Ping settings. Keep sending off initially.
+3. Leave the server at `https://ntfy.sh` and Token secret ID blank. Enter a topic agreed with the recipient or click **Generate** once and share the four words privately. Custom topics accept 1–64 letters (A–Z or a–z), digits, underscores or hyphens. Avoid predictable names. A successful test cannot establish that nobody else uses the topic. Generating a new name does not change an existing subscription.
 4. **Recipient** — In ntfy subscribe to that exact topic on ntfy.sh. No login is needed. Keep it private.
 5. **Editor** — Enter the recipient’s iPhone vault name without quotes. Under Watched folders enter one local vault-relative path per line, without a leading slash. If both use `Projects`, enter just `Projects`. If yours is `Shared/Projects` and theirs is `Projects`, enter `Shared/Projects => Projects`. Subfolders are included. The longest matching folder wins. Match spelling and case. Only choose shared folders. The plugin cannot verify Relay membership.
 6. Press **Test** to send a generic alert that opens the recipient vault. Then enable **Send local edits on this device** and press **Save**. Settings are local to this device and vault. Leave sending off on all recipient devices.

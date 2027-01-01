@@ -111,3 +111,49 @@ export function retry(job: Job, status: number, now: number) {
   const delay = [15, 60, 300, 900, 3600][job.tries];
   if (delay) return { ...job, tries: job.tries + 1, due: now + delay * 1000 };
 }
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function isMessage(value: unknown) {
+  return record(value) && value.event === "message";
+}
+
+function isConfig(value: unknown): value is Config {
+  return (
+    record(value) &&
+    typeof value.enabled === "boolean" &&
+    typeof value.server === "string" &&
+    typeof value.topic === "string" &&
+    typeof value.secret === "string" &&
+    typeof value.vault === "string" &&
+    typeof value.folders === "string" &&
+    typeof value.seconds === "number"
+  );
+}
+
+function isJob(value: unknown): value is Job {
+  return (
+    record(value) &&
+    typeof value.path === "string" &&
+    typeof value.first === "number" &&
+    Number.isSafeInteger(value.first) &&
+    typeof value.due === "number" &&
+    Number.isSafeInteger(value.due) &&
+    typeof value.tries === "number" &&
+    Number.isInteger(value.tries) &&
+    value.tries >= 0 &&
+    value.tries <= 5
+  );
+}
+
+export function restore(value: unknown): { settings: Config; jobs: Job[] } {
+  if (value == null) return { settings: { ...defaults }, jobs: [] };
+  if (!record(value) || !isConfig(value.settings))
+    throw Error("Invalid saved settings");
+  const settings = value.settings;
+  if (settings.enabled) validate(settings);
+  const jobs: unknown[] = Array.isArray(value.jobs) ? value.jobs : [];
+  return { settings, jobs: settings.enabled ? jobs.filter(isJob) : [] };
+}
