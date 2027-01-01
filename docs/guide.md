@@ -39,7 +39,7 @@ Membership changes take effect when the note syncs to each sender. The plugin re
 
 ## Privacy and compatibility
 
-The topic generator uses four random English words. Keep topics private. The default HTTPS service can cache messages and uses push infrastructure. A tap link includes the mapped path and vault name. Encoding is not encryption. The plugin sends no note body, excerpt, author name, Relay credentials or telemetry. Local settings and queued paths can be read by other trusted plugins. For a private server enter its HTTPS origin and a publish token’s Obsidian secret ID. Clear that ID before switching servers. See [ntfy’s iOS forwarding instructions](https://docs.ntfy.sh/config/#ios-instant-notifications).
+The topic generator uses four random English words. Keep topics private. The default HTTPS service can cache messages and uses push infrastructure. A tap link includes the mapped path and vault name. Encoding is not encryption. The plugin sends no note body, excerpt, Relay credentials or telemetry. Local settings and queued paths can be read by other trusted plugins. For a private server enter its HTTPS origin and a publish token’s Obsidian secret ID. Clear that ID before switching servers. See [ntfy’s iOS forwarding instructions](https://docs.ntfy.sh/config/#ios-instant-notifications).
 
 Local editor events include typing, pasting, deleting, moving text, undo and redo. The plugin ignores remote and untagged changes, including normal Relay sync. Other plugins can mark changes as user input. External writes, metadata panels, Canvas and untagged commands may not alert. The plugin cannot verify sync completion or folder membership. [Relay’s public API](https://github.com/No-Instructions/Relay/blob/ec0219943c0e1cd07ae31c2c83da8a5a89b1e567/src/PublicAPI.ts) lacks per-edit author events, so Vault Chime relies on CodeMirror rather than private Relay objects.
 
@@ -48,3 +48,7 @@ The bundled English word list from @scure/bip39 is MIT licensed. Its notice appe
 ## Manage group members
 
 After joining, open **Manage group → Members** to review the synced list. Choose **Remove** or **Leave** and confirm with a second click. Leaving stops this device and clears its pending sends. Joining remains voluntary on each member’s device.
+
+## Editor identification
+
+Enable **Include my name** to add your group name to outgoing note alerts. This sends the name to ntfy and may show it on lock screens. It defaults off. Generic alerts, one-way sends and tests omit it. Names are self-selected.

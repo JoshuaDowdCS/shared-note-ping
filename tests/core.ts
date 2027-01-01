@@ -184,7 +184,14 @@ test("existing installations keep opt-in and queue across the rename", () => {
   };
   const job = schedule(undefined, "Shared/Test.md", 1, 20);
   assert.deepEqual(restore({ settings: old, jobs: [job] }), {
-    settings: { ...old, group: false, member: "", generic: false, exclude: "" },
+    settings: {
+      ...old,
+      group: false,
+      member: "",
+      identify: false,
+      generic: false,
+      exclude: "",
+    },
     jobs: [job],
   });
   assert.throws(() => restore({ settings: { ...old, generic: "false" } }));
@@ -247,4 +254,19 @@ test("group management removes only the confirmed identity and rechecks membersh
   assert.throws(() =>
     peers(removeMember(result, amy, parseMembers(result)[0]), amy),
   );
+});
+
+test("author labels require explicit opt-in and stay out of generic and test alerts", () => {
+  const named = { ...amy, identify: true };
+  assert.equal(
+    payload(named, "Shared/Foo.md").message,
+    "Amy updated this note",
+  );
+  for (const s of [
+    amy,
+    { ...named, generic: true },
+    { ...named, group: false },
+  ])
+    assert.equal(payload(s, "Shared/Foo.md").message, "Shared note updated");
+  assert.equal(payload(named).message, "Test notification");
 });

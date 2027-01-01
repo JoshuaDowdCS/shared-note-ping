@@ -10,6 +10,6 @@ Keep using your existing folder sync. Each person follows these steps.
 2. **Generate** a personal topic. Subscribe only to your own topic in [ntfy](https://ntfy.sh/) on your phone. Reuse it on all your editing devices.
 3. Click **Join group**. Let the shared `Vault Chime.md` member list sync. Turn on **Send local edits on this device** and **Save**.
 
-**Privacy:** Anyone who can edit the list can change who gets alerts. Anyone with a public topic can read or send messages. By default ntfy receives the note title, vault and path, never the note body. **Generic alerts** omit those details and the link.
+**Privacy:** Anyone who can edit the list can change who gets alerts. Anyone with a public topic can read or send messages. By default ntfy receives the note title, vault and path, never the note body. **Generic alerts** omit those details and the link. Sharing your name is optional.
 
 [More information](docs/guide.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)

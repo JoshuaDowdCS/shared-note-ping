@@ -34,9 +34,7 @@ export class Members extends Modal {
             b.setButtonText(self ? "Leave" : "Remove").onClick(async () => {
               if (!armed) {
                 armed = true;
-                b.setButtonText(
-                  self ? "Confirm leave" : "Confirm removal",
-                ).setWarning();
+                b.setButtonText(self ? "Confirm leave" : "Confirm removal");
                 return;
               }
               b.setDisabled(true);

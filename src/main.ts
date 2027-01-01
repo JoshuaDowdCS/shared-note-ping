@@ -455,6 +455,17 @@ class Options extends PluginSettingTab {
       },
     );
     row(
+      "Include my name",
+      "Group edits only. Send your group name to ntfy with note alerts. Generic alerts always hide it.",
+      (setting) => {
+        setting.addToggle((t) =>
+          t.setValue(s.identify).onChange((v) => {
+            s.identify = v;
+          }),
+        );
+      },
+    );
+    row(
       "Generic alerts",
       "Hide the title, vault and path from ntfy. Alerts and tests will have no link to open.",
       (setting) => {

@@ -20,6 +20,7 @@ export const defaults = {
   seconds: 20,
   exclude: "",
   generic: false,
+  identify: false,
   group: false,
   member: "",
 };
@@ -123,7 +124,11 @@ export function payload(s: Config, file?: string) {
   return {
     topic: s.topic,
     title,
-    message: file ? "Shared note updated" : "Test notification",
+    message: !file
+      ? "Test notification"
+      : s.group && s.identify && s.member.trim()
+        ? s.member.trim() + " updated this note"
+        : "Shared note updated",
     click: "obsidian://open?vault=" + encodeLinkPart(s.vault) + fileParam,
   };
 }
@@ -175,6 +180,7 @@ function isConfig(value: unknown): value is Config {
     typeof value.vault === "string" &&
     typeof value.folders === "string" &&
     typeof value.seconds === "number" &&
+    typeof value.identify === "boolean" &&
     typeof value.generic === "boolean" &&
     typeof value.exclude === "string"
   );
@@ -207,6 +213,7 @@ export function restore(value: unknown): { settings: Config; jobs: Job[] } {
     group: false,
     member: "",
     generic: false,
+    identify: false,
     exclude: "",
     ...value.settings,
   };
