@@ -1,0 +1,9 @@
+{
+  "id": "shared-note-ping",
+  "name": "Shared Note Ping",
+  "version": "1.0.3",
+  "minAppVersion": "1.11.4",
+  "description": "Notify a collaborator through ntfy when you edit Markdown in selected folders.",
+  "author": "Shared Note Ping contributors",
+  "isDesktopOnly": false
+}

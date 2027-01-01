@@ -1,0 +1,20 @@
+{
+  "name": "shared-note-ping",
+  "version": "1.0.3",
+  "scripts": {
+    "test": "npm run build && esbuild tests/core.ts --bundle --platform=node --outfile=test.cjs && node --test test.cjs tests/plugin.cjs",
+    "build": "tsc && esbuild src/main.ts --bundle --platform=browser --format=cjs --external:obsidian --external:@codemirror/* --target=es2020 --outfile=main.js"
+  },
+  "type": "commonjs",
+  "devDependencies": {
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.43.13",
+    "@scure/bip39": "^2.5.0",
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "obsidian": "^1.16.0",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2"
+  },
+  "license": "MIT"
+}
