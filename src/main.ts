@@ -1,7 +1,16 @@
+import {
+  groupFolder,
+  rosterPath,
+  join,
+  header,
+  peers,
+  memberRow,
+} from "./group";
 import { generateTopic } from "./topic";
 import {
   Plugin,
   PluginSettingTab,
+  type ToggleComponent,
   Setting,
   Notice,
   editorInfoField,
@@ -19,6 +28,7 @@ import {
   localEdit,
   validate,
   routes,
+  exclusions,
   target,
   payload,
   schedule,
@@ -47,8 +57,15 @@ export default class Ping extends Plugin {
     } catch {
       this.settings.enabled = false;
       this.jobs.clear();
-      new Notice("Shared Note Ping paused. Check settings.");
+      new Notice("Vault Chime paused. Check settings.");
     }
+    this.addCommand({
+      id: "show-delivery-status",
+      name: "Show delivery status",
+      callback: () => {
+        new Notice(this.deliveryStatus(), 8000);
+      },
+    });
     this.addSettingTab(new Options(this));
     this.registerEditorExtension(
       EditorView.updateListener.of((update) => {
@@ -107,7 +124,7 @@ export default class Ping extends Plugin {
       this.settings.enabled = false;
       this.jobs.clear();
       new Notice(
-        "Shared Note Ping could not save local settings. Sending paused for this session.",
+        "Vault Chime could not save local settings. Sending paused for this session.",
       );
     }
   }
@@ -136,17 +153,68 @@ export default class Ping extends Plugin {
         this.jobs.delete(job.path);
         return;
       }
-      const code = await this.send(this.settings, file);
-      if (this.stopped || this.jobs.get(job.path) !== job) return;
-      this.jobs.delete(job.path);
-      if (code !== 200) {
-        const next = retry(job, code, Date.now());
-        if (next) this.jobs.set(job.path, next);
-        if (!next || !job.tries)
-          new Notice(
-            this.status +
-              (next ? " Will retry." : " Check Shared Note Ping settings."),
+      const s = this.settings;
+      const current = () =>
+        !this.stopped &&
+        this.jobs.get(job.path) === job &&
+        this.settings === s &&
+        s.enabled;
+      try {
+        const recipients = await this.destinations(s);
+        if (!current()) return;
+        const pending = recipients.filter(
+          (m) => !job.remaining || job.remaining.includes(m.topic),
+        );
+        job.remaining = pending.map((m) => m.topic);
+        let failed = 0;
+        for (const m of pending) {
+          if (!current()) return;
+          if (
+            s.group &&
+            !(await this.destinations(s)).some(
+              (x) =>
+                x.topic === m.topic &&
+                x.name === m.name &&
+                x.vault === m.vault &&
+                x.folder === m.folder,
+            )
+          ) {
+            job.remaining = job.remaining.filter((topic) => topic !== m.topic);
+            continue;
+          }
+          if (!current()) return;
+          const path = s.group
+            ? m.folder + file.slice(groupFolder(s).length)
+            : file;
+          const code = await this.send(
+            { ...s, topic: m.topic, vault: m.vault },
+            path,
           );
+          if (!current()) return;
+          if (code !== 200) failed++;
+          if (code === 200 || !retry(job, code, Date.now()))
+            job.remaining = job.remaining.filter((topic) => topic !== m.topic);
+          this.persist();
+        }
+        if (!pending.length) this.status = "No other active members to notify.";
+        if (failed && s.group)
+          this.status =
+            failed +
+            " group deliveries failed. " +
+            job.remaining.length +
+            " scheduled for retry.";
+        if (failed && (!job.tries || !job.remaining.length))
+          new Notice(this.status);
+        this.jobs.delete(job.path);
+        const next = job.remaining.length
+          ? retry(job, 0, Date.now())
+          : undefined;
+        if (next) this.jobs.set(job.path, next);
+      } catch {
+        if (!current()) return;
+        this.jobs.delete(job.path);
+        this.status = "Delivery skipped. Check the group note, name and inbox.";
+        new Notice(this.status);
       }
     } finally {
       this.busy = false;
@@ -156,11 +224,69 @@ export default class Ping extends Plugin {
       }
     }
   }
+  async destinations(s: Config) {
+    if (!s.group)
+      return [{ name: "", topic: s.topic, vault: s.vault, folder: "" }];
+    const file = this.app.vault.getAbstractFileByPath(rosterPath(s));
+    if (!(file instanceof TFile))
+      throw Error("Group note missing. Wait for sync or join the group.");
+    return peers(await this.app.vault.read(file), s);
+  }
+  async joinGroup(s: Config) {
+    if (!s.group) throw Error("Enable group mode first.");
+    this.check(s);
+    memberRow(s);
+    const path = rosterPath(s);
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (file instanceof TFile)
+      await this.app.vault.process(file, (source) => join(source, s));
+    else await this.app.vault.create(path, join(header, s));
+  }
+  async testDelivery(s: Config) {
+    const recipients = await this.destinations(s);
+    if (!recipients.length)
+      throw Error("No other members yet. Ask a teammate to join first.");
+    let accepted = 0;
+    for (const m of recipients) {
+      if (this.stopped) break;
+      if (
+        s.group &&
+        !(await this.destinations(s)).some((x) => x.topic === m.topic)
+      )
+        continue;
+      if ((await this.send({ ...s, topic: m.topic, vault: m.vault })) === 200)
+        accepted++;
+    }
+    if (s.group)
+      this.status =
+        "Test accepted for " +
+        accepted +
+        " of " +
+        recipients.length +
+        " teammates.";
+  }
+  deliveryStatus() {
+    const pending = Array.from(this.jobs.values());
+    const retries = pending.filter((j) => j.tries > 0).length;
+    return [
+      this.settings.enabled ? "Sending enabled." : "Sending off.",
+      pending.length + " pending, " + retries + " retrying.",
+      this.status,
+    ].join(" ");
+  }
   check(s: Config) {
     validate(s);
     for (const r of routes(s))
       if (!(this.app.vault.getAbstractFileByPath(r.from) instanceof TFolder))
         throw Error("Folder not found in this vault — " + r.from);
+    for (const path of exclusions(s)) {
+      const entry = this.app.vault.getAbstractFileByPath(path);
+      if (
+        !(entry instanceof TFolder) &&
+        !(entry instanceof TFile && entry.extension.toLowerCase() === "md")
+      )
+        throw Error("Excluded path not found. Include .md for notes — " + path);
+    }
     if (s.secret && !this.app.secretStorage.getSecret(s.secret))
       throw Error("Token secret not found.");
   }
@@ -205,6 +331,10 @@ class Options extends PluginSettingTab {
   getSettingDefinitions() {
     const p = this.ping;
     const s = { ...p.settings };
+    if (s.group && !s.vault) s.vault = p.app.vault.getName();
+    let vaultInput: HTMLInputElement | undefined,
+      topicInput: HTMLInputElement | undefined,
+      enabledToggle: ToggleComponent | undefined;
     const rows: {
       name: string;
       desc: string;
@@ -219,37 +349,64 @@ class Options extends PluginSettingTab {
     };
     row(
       "Send local edits on this device",
-      "Enable only with the editor’s consent. The ntfy server receives the title, recipient vault and note path. Anyone with access to the topic can read them.",
+      "Enable only with the editor’s consent. By default, ntfy receives the title, recipient vault and note path. Anyone with access to the topic can read them.",
       (setting) => {
-        setting.addToggle((t) =>
+        setting.addToggle((t) => {
+          enabledToggle = t;
           t.setValue(s.enabled).onChange((v) => {
             s.enabled = v;
-          }),
-        );
+          });
+        });
       },
     );
     const field = (
-      key: "server" | "secret" | "vault",
+      key: "server" | "secret" | "vault" | "member",
       name: string,
       desc: string,
     ) => {
       row(name, desc, (setting) => {
-        setting.addText((t) =>
+        setting.addText((t) => {
+          if (key === "vault") vaultInput = t.inputEl;
           t.setValue(s[key]).onChange((v) => {
             s[key] = v.trim();
-          }),
-        );
+          });
+        });
       });
     };
+    row(
+      "Group mode",
+      "Everyone subscribes to their own inbox in ntfy. Turn off for one-way delivery to a single topic.",
+      (setting) => {
+        setting.addToggle((t) =>
+          t.setValue(s.group).onChange((value) => {
+            if (s.group !== value) {
+              s.group = value;
+              s.topic = "";
+              s.vault = value ? p.app.vault.getName() : "";
+              if (vaultInput) vaultInput.value = s.vault;
+              if (topicInput) topicInput.value = "";
+              s.enabled = false;
+              enabledToggle?.setValue(false);
+            }
+          }),
+        );
+      },
+    );
+    field(
+      "member",
+      "Your name",
+      "Group only. Use the same unique name and inbox on all your devices.",
+    );
     field("server", "ntfy server", "Use a trusted HTTPS origin.");
     row(
       "Topic",
-      "Enter a topic or generate four random words. Anyone who knows a public topic can read or send alerts. Testing cannot verify exclusive access.",
+      "Group mode uses your personal inbox. Generate once and subscribe to it in ntfy. One-way mode uses the destination topic. Anyone who knows a public topic can read and post.",
       (setting) => {
         let input: HTMLInputElement;
         setting
           .addText((t) => {
             input = t.inputEl;
+            topicInput = input;
             t.setValue(s.topic).onChange((v) => {
               s.topic = v.trim();
             });
@@ -269,12 +426,12 @@ class Options extends PluginSettingTab {
     );
     field(
       "vault",
-      "Recipient vault",
-      "Exact vault name on the receiving device.",
+      "Vault name",
+      "Your phone’s vault in group mode. In one-way mode enter the destination vault.",
     );
     row(
       "Watched folders",
-      "One per line, including subfolders. Use Local => Recipient for different paths.",
+      "Group mode uses one shared folder. One-way mode accepts one per line and Local => Recipient mappings.",
       (setting) => {
         setting.addTextArea((t) => {
           t.inputEl.rows = 4;
@@ -284,6 +441,29 @@ class Options extends PluginSettingTab {
         });
       },
     );
+    row(
+      "Excluded notes and folders",
+      "Optional. One local path per line, such as Projects/Private or Projects/Draft.md. Exclusions take precedence.",
+      (setting) => {
+        setting.addTextArea((t) => {
+          t.inputEl.rows = 3;
+          t.setValue(s.exclude).onChange((v) => {
+            s.exclude = v;
+          });
+        });
+      },
+    );
+    row(
+      "Generic alerts",
+      "Hide the title, vault and path from ntfy. Alerts and tests will have no link to open.",
+      (setting) => {
+        setting.addToggle((t) =>
+          t.setValue(s.generic).onChange((v) => {
+            s.generic = v;
+          }),
+        );
+      },
+    );
     row("Quiet time in seconds", "3–300 seconds per note.", (setting) => {
       setting.addText((t) =>
         t.setValue(String(s.seconds)).onChange((v) => {
@@ -291,14 +471,39 @@ class Options extends PluginSettingTab {
         }),
       );
     });
+    row(
+      "Group membership",
+      "Join writes your name, topic, vault and folder to Vault Chime.md in the shared folder. Everyone who can edit that note controls membership. Join only trusted groups.",
+      (setting) => {
+        setting.addButton((b) =>
+          b.setButtonText("Join group").onClick(async () => {
+            b.setDisabled(true);
+            try {
+              const snapshot = { ...s };
+              await p.joinGroup(snapshot);
+              s.enabled = false;
+              enabledToggle?.setValue(false);
+              p.settings = { ...snapshot, enabled: false };
+              p.jobs.clear();
+              p.persist();
+              p.arm();
+              new Notice(
+                "Membership saved. Turn on sending and press Save when ready.",
+              );
+            } catch (e) {
+              new Notice(String(e));
+            } finally {
+              b.setDisabled(false);
+            }
+          }),
+        );
+      },
+    );
     row("Apply settings", "", (setting) => {
       const status = () => {
         setting.setDesc(
-          (p.settings.enabled ? "Sending enabled. " : "Sending off. ") +
-            p.jobs.size +
-            " pending. " +
-            p.status +
-            " Saving clears pending alerts. Test sends a vault link even when sending is off. Confirm receipt with the recipient.",
+          p.deliveryStatus() +
+            " Saving clears pending alerts. Test alerts all other members even when sending is off.",
         );
       };
       status();
@@ -313,9 +518,11 @@ class Options extends PluginSettingTab {
             }
             b.setDisabled(true);
             try {
-              await p.send({ ...s });
+              await p.testDelivery({ ...s });
               status();
               new Notice(p.status);
+            } catch (e) {
+              new Notice(String(e));
             } finally {
               b.setDisabled(false);
             }
@@ -325,14 +532,18 @@ class Options extends PluginSettingTab {
           b
             .setButtonText("Save")
             .setCta()
-            .onClick(() => {
+            .onClick(async () => {
+              const snapshot = { ...s };
               try {
-                if (s.enabled) p.check(s);
+                if (snapshot.enabled) {
+                  p.check(snapshot);
+                  await p.destinations(snapshot);
+                }
               } catch (e) {
                 new Notice(String(e));
                 return;
               }
-              p.settings = { ...s };
+              p.settings = snapshot;
               p.jobs.clear();
               p.persist();
               p.arm();

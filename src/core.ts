@@ -18,6 +18,10 @@ export const defaults = {
   vault: "",
   folders: "",
   seconds: 20,
+  exclude: "",
+  generic: false,
+  group: false,
+  member: "",
 };
 export type Config = typeof defaults;
 export function routes(s: Config) {
@@ -41,14 +45,39 @@ export function routes(s: Config) {
     })
     .sort((a, b) => b.from.length - a.from.length);
 }
+export function exclusions(s: Config) {
+  return s.exclude
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const path = line.replace(/\/+$/, "");
+      if (
+        path.includes("=>") ||
+        path.includes("\\") ||
+        path.split("/").some((part) => !part || part === "." || part === "..")
+      )
+        throw Error("Use local vault-relative paths for exclusions.");
+      return path;
+    });
+}
 export function validate(s: Config) {
+  exclusions(s);
   if (!/^https:\/\/[^/?#@\\\s]+\/?$/i.test(s.server) || !URLsafe(s.server))
     throw Error("Enter an HTTPS server origin without a path or credentials.");
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(s.topic))
     throw Error(
       "Enter an ntfy topic of 1–64 letters, numbers, hyphens or underscores.",
     );
-  if (!s.vault.trim() || !routes(s).length)
+  if (
+    s.group &&
+    (!s.member.trim() ||
+      !s.vault.trim() ||
+      routes(s).length !== 1 ||
+      s.folders.includes("=>"))
+  )
+    throw Error("Enter your name, vault and one shared folder for group mode.");
+  if ((!s.generic && !s.vault.trim()) || !routes(s).length)
     throw Error("Enter the recipient vault and at least one folder.");
   if (!Number.isInteger(s.seconds) || s.seconds < 3 || s.seconds > 300)
     throw Error("Choose a delay of 3–300 seconds.");
@@ -62,10 +91,12 @@ function URLsafe(value: string) {
 }
 export function target(s: Config, path: string) {
   if (
+    path.split("/").pop()?.toLowerCase() === "vault chime.md" ||
     !/\.md$/i.test(path) ||
     path.split("/").some((p) => !p || p === ".." || p === ".")
   )
     return;
+  if (exclusions(s).some((x) => path === x || path.startsWith(x + "/"))) return;
   const route = routes(s).find((r) => path.startsWith(r.from + "/"));
   if (route) return route.to + path.slice(route.from.length);
 }
@@ -77,9 +108,15 @@ function encodeLinkPart(value: string) {
 }
 
 export function payload(s: Config, file?: string) {
+  if (s.generic)
+    return {
+      topic: s.topic,
+      title: "Vault Chime",
+      message: file ? "Shared note updated" : "Test notification",
+    };
   const title = file
     ? file.slice(file.lastIndexOf("/") + 1, -3)
-    : "Shared Note Ping";
+    : "Vault Chime";
   const fileParam = file
     ? "&file=" + encodeLinkPart(file.replace(/\.md$/i, ""))
     : "";
@@ -91,7 +128,13 @@ export function payload(s: Config, file?: string) {
   };
 }
 
-export type Job = { path: string; first: number; due: number; tries: number };
+export type Job = {
+  remaining?: string[];
+  path: string;
+  first: number;
+  due: number;
+  tries: number;
+};
 export function schedule(
   prev: Job | undefined,
   path: string,
@@ -123,19 +166,26 @@ export function isMessage(value: unknown) {
 function isConfig(value: unknown): value is Config {
   return (
     record(value) &&
+    typeof value.group === "boolean" &&
+    typeof value.member === "string" &&
     typeof value.enabled === "boolean" &&
     typeof value.server === "string" &&
     typeof value.topic === "string" &&
     typeof value.secret === "string" &&
     typeof value.vault === "string" &&
     typeof value.folders === "string" &&
-    typeof value.seconds === "number"
+    typeof value.seconds === "number" &&
+    typeof value.generic === "boolean" &&
+    typeof value.exclude === "string"
   );
 }
 
 function isJob(value: unknown): value is Job {
   return (
     record(value) &&
+    (value.remaining === undefined ||
+      (Array.isArray(value.remaining) &&
+        value.remaining.every((v: unknown) => typeof v === "string"))) &&
     typeof value.path === "string" &&
     typeof value.first === "number" &&
     Number.isSafeInteger(value.first) &&
@@ -149,10 +199,18 @@ function isJob(value: unknown): value is Job {
 }
 
 export function restore(value: unknown): { settings: Config; jobs: Job[] } {
-  if (value == null) return { settings: { ...defaults }, jobs: [] };
-  if (!record(value) || !isConfig(value.settings))
+  if (value == null)
+    return { settings: { ...defaults, group: true }, jobs: [] };
+  if (!record(value) || !record(value.settings))
     throw Error("Invalid saved settings");
-  const settings = value.settings;
+  const settings: unknown = {
+    group: false,
+    member: "",
+    generic: false,
+    exclude: "",
+    ...value.settings,
+  };
+  if (!isConfig(settings)) throw Error("Invalid saved settings");
   if (settings.enabled) validate(settings);
   const jobs: unknown[] = Array.isArray(value.jobs) ? value.jobs : [];
   return { settings, jobs: settings.enabled ? jobs.filter(isJob) : [] };

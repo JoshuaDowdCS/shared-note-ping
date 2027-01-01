@@ -80,12 +80,15 @@ test("minimal metadata and round-trip deep link", () => {
     data = payload(cfg, path);
   assert.deepEqual(Object.keys(data), ["topic", "title", "message", "click"]);
   assert.equal(data.title, "☕ #1 & 50%");
-  const url = new URL(data.click);
+  const url = new URL(data.click ?? "");
   assert.equal(url.protocol, "obsidian:");
   assert.equal(url.host, "open");
   assert.equal(url.searchParams.get("vault"), cfg.vault);
   assert.equal(url.searchParams.get("file"), path.slice(0, -3));
-  assert.equal(new URL(payload(cfg).click).searchParams.has("file"), false);
+  assert.equal(
+    new URL(payload(cfg).click ?? "").searchParams.has("file"),
+    false,
+  );
 });
 test("debounce and maximum wait", () => {
   const a = schedule(undefined, "a", 0, 20);
@@ -149,4 +152,84 @@ test("ntfy acknowledges a message only with the message event", () => {
   for (const x of [undefined, null, {}, 42, { event: "open" }])
     assert.equal(isMessage(x), false);
   assert.equal(isMessage({ event: "message" }), true);
+});
+test("local exclusions override mappings and respect exact boundaries", () => {
+  const s = { ...cfg, exclude: "Shared/Trips/\nShared/Draft.md" };
+  assert.equal(target(s, "Shared/Trips/Today.md"), undefined);
+  assert.equal(target(s, "Shared/Draft.md"), undefined);
+  assert.equal(target(s, "Shared/Trips2/Today.md"), "Us/Trips2/Today.md");
+  assert.equal(target(s, "Shared/Drafts.md"), "Us/Drafts.md");
+  for (const exclude of ["/", "../Other", "Shared => Us", "/Private"])
+    assert.throws(() => validate({ ...s, exclude }));
+});
+test("generic edits and tests omit all vault, title and path information", () => {
+  const s = { ...cfg, generic: true, vault: "" };
+  validate(s);
+  for (const file of [undefined, "Private/Secret.md"])
+    assert.deepEqual(payload({ ...s, vault: "Sensitive" }, file), {
+      title: "Vault Chime",
+      topic: s.topic,
+      message: file ? "Shared note updated" : "Test notification",
+    });
+});
+test("existing installations keep opt-in and queue across the rename", () => {
+  const old = {
+    enabled: true,
+    topic: "example",
+    vault: "Phone",
+    server: "https://ntfy.sh",
+    folders: "Shared",
+    seconds: 20,
+    secret: "",
+  };
+  const job = schedule(undefined, "Shared/Test.md", 1, 20);
+  assert.deepEqual(restore({ settings: old, jobs: [job] }), {
+    settings: { ...old, group: false, member: "", generic: false, exclude: "" },
+    jobs: [job],
+  });
+  assert.throws(() => restore({ settings: { ...old, generic: "false" } }));
+});
+
+import { header, join, peers, parseMembers, rosterPath } from "../src/group";
+const amy = {
+  ...cfg,
+  member: "Amy",
+  group: true,
+  topic: "a",
+  vault: "Home",
+  folders: "Shared",
+};
+const ben = {
+  ...amy,
+  member: "Ben",
+  topic: "b",
+  vault: "Team",
+  folders: "Work/Notes",
+};
+const cam = { ...amy, member: "Cam", topic: "c" };
+test("group join is idempotent and each editor skips their own inbox", () => {
+  const note = [amy, ben, cam].reduce(join, header);
+  assert.equal(join(note, ben), note);
+  for (const me of [amy, ben, cam]) {
+    assert.deepEqual(
+      peers(note, me).map((m) => m.topic),
+      ["a", "b", "c"].filter((t) => t !== me.topic),
+    );
+    assert.equal(target(me, rosterPath(me)), undefined);
+  }
+  assert.equal(restore(null).settings.group, true);
+});
+test("reject untrusted instructions, duplicates, unknown identities and folder traversal", () => {
+  const note = join(header, amy);
+  for (const bad of [
+    "https://foo",
+    "- B | a | V | Folder",
+    "- AMY | z | V | Folder",
+    "- D | c | V | ../Other",
+    "- D | https://x | V | Foo",
+  ])
+    assert.throws(() => parseMembers(note + bad));
+  assert.throws(() => peers(note, cam));
+  assert.throws(() => join(note, { ...amy, topic: "other" }));
+  assert.throws(() => validate({ ...amy, folders: "Shared\nOther" }));
 });

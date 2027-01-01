@@ -1,6 +1,6 @@
 {
   "name": "shared-note-ping",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "scripts": {
     "test": "npm run build && esbuild tests/core.ts --bundle --platform=node --outfile=test.cjs && node --test test.cjs tests/plugin.cjs",
     "build": "tsc && esbuild src/main.ts --bundle --platform=browser --format=cjs --external:obsidian --external:@codemirror/* --target=es2020 --outfile=main.js"

@@ -1,9 +1,9 @@
 {
   "id": "shared-note-ping",
-  "name": "Shared Note Ping",
-  "version": "1.0.4",
+  "name": "Vault Chime",
+  "version": "1.1.0",
   "minAppVersion": "1.11.4",
-  "description": "Notify a collaborator through ntfy when you edit Markdown in selected folders.",
-  "author": "Shared Note Ping contributors",
+  "description": "Send push notifications through ntfy when you edit shared Markdown notes in selected folders.",
+  "author": "Vault Chime contributors",
   "isDesktopOnly": false
 }
